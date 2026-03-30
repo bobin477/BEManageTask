@@ -1,7 +1,7 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
-const fastify = require('fastify')({ logger: true })
+const fastify = require('fastify')({ logger: process.env.NODE_ENV !== 'production' })
 const { Server } = require('socket.io');
 const { setIO, userSockets } = require('./socket');
 
@@ -12,6 +12,7 @@ const CORS_ORIGIN = process.env.CORS_ORIGIN
 const IS_VERCEL = process.env.VERCEL === '1';
 let dbConnectPromise = null;
 let ioInitialized = false;
+let fastifyReady = false;
 
 fastify.register(require('@fastify/cors'), {
   origin: CORS_ORIGIN,
@@ -43,7 +44,10 @@ fastify.register(require('./routes/chat'))
 const ensureDbConnected = async () => {
   if (mongoose.connection.readyState === 1) return;
   if (!dbConnectPromise) {
-    dbConnectPromise = mongoose.connect(process.env.DATABASE_URL).finally(() => {
+    dbConnectPromise = mongoose.connect(process.env.DATABASE_URL, {
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: 10,
+    }).finally(() => {
       dbConnectPromise = null;
     });
   }
@@ -95,11 +99,13 @@ if (IS_VERCEL) {
   module.exports = async (req, res) => {
     try {
       await ensureDbConnected();
-      await fastify.ready();
+      if (!fastifyReady) {
+        await fastify.ready();
+        fastifyReady = true;
+      }
       fastify.server.emit('request', req, res);
     } catch (err) {
       console.error('Vercel handler error:', err);
-      fastify.log.error(err);
       res.statusCode = 500;
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ error: 'Internal Server Error' }));
